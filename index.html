@@ -51,6 +51,7 @@ audio{width:100%}
 .sum:hover{border-color:var(--line)}
 .body{white-space:pre-wrap;line-height:1.7;background:var(--card);border-radius:14px;padding:16px}
 .del{color:var(--rec)}
+.tog{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--sub);margin-right:auto;min-height:46px}.tog input{width:20px;height:20px}
 .cl{font-size:13px;white-space:nowrap;color:var(--sub)}.cl.bad{color:var(--rec)}
 .cfg{margin-top:32px;background:var(--card);border-radius:18px;padding:18px 20px}
 .cfg summary{cursor:pointer;font-weight:700;min-height:28px}
@@ -76,6 +77,7 @@ audio{width:100%}
   <audio id="prev" controls class="hide"></audio>
   <div class="msg" id="msg"></div>
   <div class="acts">
+    <label class="tog"><input type="checkbox" id="tOnly"> 글자만 (녹음 안 함)</label>
     <button class="btn" id="clear">지우기</button>
     <button class="btn main" id="done" disabled>완료</button>
   </div>
@@ -154,17 +156,35 @@ dbAll().then(a=>{memos=a||[];render()}).catch(()=>setMsg('저장소를 열 수 �
 
 /* ---- 받아쓰기(Web Speech) ---- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-function startSR(){
+let srTrack=null,srGot=false,srMode='';
+function startSR(track){
   if(!SR)return;
+  srTrack=track||null;srGot=false;
   sr=new SR();sr.lang='ko-KR';sr.continuous=true;sr.interimResults=true;
-  sr.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)finalTxt=(finalTxt+' '+t).trim();else interim+=t}ta.value=(finalTxt+' '+interim).trim()};
-  sr.onend=()=>{if(rec){try{sr.start()}catch(e){}}};  // 말을 쉬어도 녹음 중이면 계속 받아쓰기
-  sr.onerror=e=>{if(e.error==='not-allowed')setMsg('받아쓰기 권한이 없어 음성만 녹음합니다.');else if(e.error==='network')setMsg('받아쓰기는 인터넷 연결이 필요합니다. 음성은 계속 녹음됩니다.')};
+  sr.onresult=e=>{srGot=true;let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)finalTxt=(finalTxt+' '+t).trim();else interim+=t}ta.value=(finalTxt+' '+interim).trim()};
+  sr.onend=()=>{if(rec)srStart()};  // 말을 쉬어도 녹음 중이면 계속 받아쓰기
+  sr.onerror=e=>{
+    if(e.error==='not-allowed')setMsg('받아쓰기 권한이 없어 음성만 녹음합니다.');
+    else if(e.error==='network')setMsg('받아쓰기는 인터넷 연결이 필요합니다. 음성은 계속 녹음됩니다.');
+    else if(e.error==='audio-capture')setMsg('이 폰에서는 녹음 중 받아쓰기가 마이크를 쓰지 못했습니다. 아래 "글자만" 모드를 켜 보세요.');
+  };
+  srStart();
+}
+// 녹음 중인 같은 마이크 소리를 받아쓰기에도 넘겨줌(최신 Chrome). 안 되면 일반 방식.
+function srStart(){
+  if(srTrack&&srMode!=='plain'){try{sr.start(srTrack);srMode='track';return}catch(e){srMode='plain'}}
   try{sr.start()}catch(e){}
 }
 
 /* ---- 녹음(MediaRecorder) ---- */
+const TK='voice-memo-textonly';
+let textOnly=false;try{textOnly=localStorage.getItem(TK)==='1'}catch(e){}
 async function start(){
+  if(textOnly){
+    if(!SR){setMsg('이 브라우저는 받아쓰기를 지원하지 않습니다.');return}
+    audioBlob=null;prev.classList.add('hide');finalTxt=ta.value.trim();rec=true;startSR(null);
+    t0=Date.now();mic.classList.add('on');$('micT').textContent='받아쓰는 중… 다시 누르면 멈춤';$('micS').textContent='글자만 저장하는 모드입니다';upd();setMsg('');return;
+  }
   try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}
   catch(e){setMsg('마이크를 쓸 수 없습니다. 주소창 왼쪽 아이콘에서 마이크를 허용해 주세요.');return}
   chunks=[];audioBlob=null;prev.classList.add('hide');
@@ -173,7 +193,8 @@ async function start(){
   mr.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
   mr.onstop=()=>{audioBlob=new Blob(chunks,{type:mr.mimeType||'audio/webm'});const u=URL.createObjectURL(audioBlob);urls.push(u);prev.src=u;prev.classList.remove('hide');stream.getTracks().forEach(t=>t.stop());upd()};
   mr.start(1000);
-  finalTxt=ta.value.trim();rec=true;startSR();
+  finalTxt=ta.value.trim();rec=true;startSR(stream.getAudioTracks()[0]);
+  setTimeout(()=>{if(rec&&!srGot&&SR&&!ta.value.trim())setMsg('말한 글자가 나오지 않으면: 이 폰은 녹음과 받아쓰기를 동시에 못 하는 경우입니다. 아래 "글자만" 모드를 켜면 받아쓰기가 됩니다.')},7000);
   t0=Date.now();mic.classList.add('on');
   $('micT').textContent='녹음 중… 다시 누르면 멈춤';
   const show=()=>{$('micS').innerHTML='';const sp=document.createElement('span');sp.className='timer';sp.textContent='● '+fmt((Date.now()-t0)/1000);$('micS').append(sp,document.createTextNode('  말한 내용이 아래에 글자로 나타납니다'))};
@@ -183,6 +204,7 @@ function stop(){
   rec=false;clearInterval(tick);mic.classList.remove('on');
   try{sr&&sr.stop()}catch(e){}
   if(mr&&mr.state!=='inactive')mr.stop();
+  if(textOnly)upd();
   $('micT').textContent='말로 입력';$('micS').textContent='녹음을 확인하고 완료를 누르면 저장됩니다';
 }
 mic.onclick=()=>rec?stop():start();
@@ -291,6 +313,8 @@ $('cAll').onclick=async()=>{
   cMsg(ok+'개 올림'+(todo.length-ok?', '+(todo.length-ok)+'개 실패':''));
 };
 
+$('tOnly').checked=textOnly;
+$('tOnly').onchange=()=>{if(rec)stop();textOnly=$('tOnly').checked;try{localStorage.setItem(TK,textOnly?'1':'0')}catch(e){}setMsg(textOnly?'글자만 모드: 말한 내용이 글자로만 저장됩니다.':'녹음 + 받아쓰기 모드')};
 if(!SR)$('micS').textContent='이 브라우저는 받아쓰기를 지원하지 않아 음성만 녹음됩니다. Chrome을 권장합니다.';
 if(!navigator.mediaDevices||!window.MediaRecorder){mic.disabled=true;mic.style.opacity=.4;$('micS').textContent='이 브라우저에서는 녹음할 수 없습니다. Chrome에서 열어 주세요.'}
 }
